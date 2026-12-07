@@ -82,6 +82,7 @@ class ScheduleManager(context: Context) {
     fun triggerImmediateRun(scheduleId: String) {
         val data = Data.Builder()
             .putString(ScheduleWorker.KEY_SCHEDULE_ID, scheduleId)
+            .putBoolean(ScheduleWorker.KEY_MANUAL_RUN, true)
             .build()
         val request = OneTimeWorkRequestBuilder<ScheduleWorker>()
             .setInputData(data)

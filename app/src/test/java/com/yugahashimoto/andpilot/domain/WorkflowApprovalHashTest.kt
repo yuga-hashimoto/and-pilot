@@ -93,7 +93,6 @@ class WorkflowApprovalHashTest {
         val withDifferentTimestamp = approved.copy(
             createdAtEpochMs = 1_800_000_000_000L,
             description = "説明だけ更新",
-            trigger = WorkflowTrigger(type = TriggerType.INTERVAL, intervalMinutes = 60),
         )
         assertTrue(WorkflowApprovalHash.isApproved(withDifferentTimestamp))
     }
@@ -106,6 +105,10 @@ class WorkflowApprovalHashTest {
             "schemaVersion" to approved.copy(schemaVersion = 2),
             "id" to approved.copy(id = "wf-morning-checK"),
             "name" to approved.copy(name = "朝の天気チェック!"),
+            "trigger type" to approved.copy(trigger = approved.trigger.copy(type = TriggerType.INTERVAL, intervalMinutes = 60)),
+            "trigger hourOfDay" to approved.copy(trigger = approved.trigger.copy(hourOfDay = 8)),
+            "trigger minute" to approved.copy(trigger = approved.trigger.copy(minute = 31)),
+            "trigger daysOfWeek" to approved.copy(trigger = approved.trigger.copy(daysOfWeek = listOf(1, 2))),
             "step order" to approved.copy(steps = approved.steps.reversed()),
             "step added" to approved.copy(
                 steps = approved.steps + WorkflowStep(id = "step-4", action = StepAction.PRESS_HOME, label = "ホーム"),

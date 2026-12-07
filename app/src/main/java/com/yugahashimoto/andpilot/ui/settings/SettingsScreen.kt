@@ -54,8 +54,8 @@ import com.yugahashimoto.andpilot.ui.disclosure.AccessibilityDisclosureDialog
 import com.yugahashimoto.andpilot.ui.theme.SuccessEmerald
 import com.yugahashimoto.andpilot.ui.theme.WarningAmber
 
-private const val PRIVACY_POLICY_URL = "https://github.com/yugahashimoto/and-pilot/blob/main/docs/PRIVACY_POLICY.md"
-private const val TERMS_OF_USE_URL = "https://github.com/yugahashimoto/and-pilot/blob/main/docs/TERMS_OF_USE.md"
+private const val PRIVACY_POLICY_URL = "https://github.com/yuga-hashimoto/and-pilot/blob/main/PRIVACY.md"
+private const val TERMS_OF_USE_URL = "https://github.com/yuga-hashimoto/and-pilot/blob/main/TERMS.md"
 private const val OPENROUTER_PRIVACY_URL = "https://openrouter.ai/settings/privacy"
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,7 +66,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val selectedModelId by preferences.selectedModelIdFlow.collectAsState()
     val customBlocked by preferences.customBlockedPackagesFlow.collectAsState()
-    val accessibilityConnected = AndPilotAccessibilityService.currentInstance() != null
+    val accessibilityInstance by AndPilotAccessibilityService.instance.collectAsState()
+    val accessibilityConnected = accessibilityInstance != null
     var showDisclosureDialog by remember { mutableStateOf(false) }
 
     val models = remember { ModelPrivacyClassifier.defaultCatalog() }

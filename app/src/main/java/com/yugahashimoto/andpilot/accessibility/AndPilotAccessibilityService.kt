@@ -12,6 +12,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.yugahashimoto.andpilot.domain.workflow.ScrollDirection
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
@@ -26,6 +29,7 @@ class AndPilotAccessibilityService : AccessibilityService(), DeviceController {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
+        _instance.value = this
         overlay = FloatingStopOverlay(this) {
             requestEmergencyStop()
         }
@@ -46,6 +50,9 @@ class AndPilotAccessibilityService : AccessibilityService(), DeviceController {
         if (instanceRef.get() === this) {
             instanceRef = WeakReference(null)
         }
+        if (_instance.value === this) {
+            _instance.value = null
+        }
         super.onDestroy()
     }
 
@@ -65,6 +72,9 @@ class AndPilotAccessibilityService : AccessibilityService(), DeviceController {
 
     override suspend fun getCurrentScreen(): ScreenSnapshot = withContext(Dispatchers.Main) {
         clearCachedNodes()
+        val displayMetrics = resources.displayMetrics
+        val screenWidth = displayMetrics.widthPixels.takeIf { it > 0 } ?: 1080
+        val screenHeight = displayMetrics.heightPixels.takeIf { it > 0 } ?: 2400
         val root = rootInActiveWindow
         val packageName = root?.packageName?.toString()
         val isSecureWindow = detectSecureWindow()
@@ -74,14 +84,14 @@ class AndPilotAccessibilityService : AccessibilityService(), DeviceController {
                 packageName = packageName,
                 isSecureWindow = isSecureWindow,
                 nodes = emptyList(),
+                screenWidthPx = screenWidth,
+                screenHeightPx = screenHeight,
             )
         }
 
         val snapshots = mutableListOf<UiNodeSnapshot>()
         var hasMoreAbove = false
         var hasMoreBelow = false
-        val displayMetrics = resources.displayMetrics
-        val screenHeight = displayMetrics.heightPixels
 
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -149,6 +159,8 @@ class AndPilotAccessibilityService : AccessibilityService(), DeviceController {
             nodes = snapshots,
             hasMoreAbove = hasMoreAbove,
             hasMoreBelow = hasMoreBelow,
+            screenWidthPx = screenWidth,
+            screenHeightPx = screenHeight,
         )
     }
 
@@ -162,7 +174,10 @@ class AndPilotAccessibilityService : AccessibilityService(), DeviceController {
     }
 
     override suspend fun openUrl(url: String): Boolean = withContext(Dispatchers.Main) {
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return@withContext false
+        if (!UrlSchemeValidator.isAllowedWebUrl(url)) return@withContext false
+        val uri = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return@withContext false
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return@withContext false
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -268,6 +283,9 @@ class AndPilotAccessibilityService : AccessibilityService(), DeviceController {
 
         @Volatile
         private var instanceRef: WeakReference<AndPilotAccessibilityService?> = WeakReference(null)
+
+        private val _instance = MutableStateFlow<AndPilotAccessibilityService?>(null)
+        val instance: StateFlow<AndPilotAccessibilityService?> = _instance.asStateFlow()
 
         private val emergencyStopFlag = AtomicBoolean(false)
 

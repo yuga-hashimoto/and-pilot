@@ -21,6 +21,16 @@ object WorkflowApprovalHash {
         val id: String,
         val name: String,
         val steps: List<CanonicalStep>,
+        val trigger: CanonicalTrigger,
+    )
+
+    @Serializable
+    private data class CanonicalTrigger(
+        val type: TriggerType,
+        val intervalMinutes: Long?,
+        val hourOfDay: Int?,
+        val minute: Int?,
+        val daysOfWeek: List<Int>,
     )
 
     @Serializable
@@ -79,6 +89,13 @@ object WorkflowApprovalHash {
                     enabled = step.enabled,
                 )
             },
+            trigger = CanonicalTrigger(
+                type = workflow.trigger.type,
+                intervalMinutes = workflow.trigger.intervalMinutes,
+                hourOfDay = workflow.trigger.hourOfDay,
+                minute = workflow.trigger.minute,
+                daysOfWeek = workflow.trigger.daysOfWeek,
+            ),
         )
         val payload = canonicalJson.encodeToString(CanonicalWorkflow.serializer(), canonical)
         val digest = MessageDigest.getInstance("SHA-256")

@@ -15,12 +15,15 @@ import com.yugahashimoto.andpilot.data.ChatMessageEntity
 import com.yugahashimoto.andpilot.data.ExecutionLogEntity
 import com.yugahashimoto.andpilot.data.SavedWorkflowEntity
 import com.yugahashimoto.andpilot.domain.privacy.ModelPrivacyClassifier
+import com.yugahashimoto.andpilot.domain.privacy.PiiFinding
 import com.yugahashimoto.andpilot.domain.privacy.PiiScanResult
 import com.yugahashimoto.andpilot.domain.privacy.PiiScanner
 import com.yugahashimoto.andpilot.domain.privacy.PrivacyTier
+import java.io.ByteArrayOutputStream
 import com.yugahashimoto.andpilot.domain.workflow.AutomationWorkflow
 import com.yugahashimoto.andpilot.domain.workflow.WorkflowApprovalHash
 import com.yugahashimoto.andpilot.domain.workflow.WorkflowJsonParser
+import com.yugahashimoto.andpilot.engine.ExecutionEngineProvider
 import com.yugahashimoto.andpilot.runtime.ChatAttachment
 import com.yugahashimoto.andpilot.runtime.LocalOpenCodeRuntimeConfig
 import com.yugahashimoto.andpilot.runtime.LocalOpenCodeService
@@ -40,6 +43,7 @@ import kotlinx.coroutines.withContext
 data class PendingPiiBlock(
     val originalText: String,
     val scanResult: PiiScanResult,
+    val maskedAttachments: List<ChatAttachment> = emptyList(),
 )
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -131,12 +135,38 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         val currentModel = selectedModelId.value
         val privacyInfo = ModelPrivacyClassifier.classify(currentModel)
-        if (!bypassPiiCheck && privacyInfo.tier == PrivacyTier.TIER_C_FREE_OR_TRAINING && trimmed.isNotEmpty()) {
-            val scanResult = PiiScanner.scan(trimmed)
-            if (scanResult.hasFindings) {
+        if (!bypassPiiCheck && privacyInfo.tier == PrivacyTier.TIER_C_FREE_OR_TRAINING) {
+            val bodyScan = if (trimmed.isNotEmpty()) {
+                PiiScanner.scan(trimmed)
+            } else {
+                PiiScanResult(findings = emptyList(), redactedText = trimmed)
+            }
+            val allFindings = mutableListOf<PiiFinding>()
+            allFindings += bodyScan.findings
+
+            val maskedAttachments = attachments.map { attachment ->
+                val text = attachment.textContent
+                if (!text.isNullOrEmpty()) {
+                    val attScan = PiiScanner.scan(text)
+                    if (attScan.hasFindings) {
+                        allFindings += attScan.findings
+                        attachment.copy(textContent = attScan.redactedText)
+                    } else {
+                        attachment
+                    }
+                } else {
+                    attachment
+                }
+            }
+
+            if (allFindings.isNotEmpty()) {
                 _pendingPiiBlock.value = PendingPiiBlock(
                     originalText = trimmed,
-                    scanResult = scanResult,
+                    scanResult = PiiScanResult(
+                        findings = allFindings,
+                        redactedText = bodyScan.redactedText,
+                    ),
+                    maskedAttachments = maskedAttachments,
                 )
                 return
             }
@@ -160,8 +190,73 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                 val password = LocalOpenCodeRuntimeConfig.getOrCreateBasicAuthPassword(appContext)
                 val client = OpenCodeApiClient(password = password)
+
+                if (ExecutionEngineProvider.supportsAutonomousMode && autonomousModeEnabled.value) {
+                    val service = AndPilotAccessibilityService.instance.value
+                    if (service == null) {
+                        _needsAccessibilityDisclosure.value = true
+                        val guidance = "自律モードを実行するには、Android のユーザー補助（Accessibility）サービスで AndPilot を有効にしてください。"
+                        _executionBanner.value = guidance
+                        dao.insertMessage(
+                            ChatMessageEntity(
+                                role = "system",
+                                content = guidance,
+                                modelId = currentModel,
+                            ),
+                        )
+                        return@launch
+                    }
+
+                    val stepLogs = mutableListOf<String>()
+                    AndPilotAccessibilityService.clearEmergencyStop()
+                    service.showExecutionOverlay("自律実行中: ${trimmed.take(24)}")
+
+                    val autonomousResult = try {
+                        ExecutionEngineProvider.runAutonomousIfSupported(
+                            goal = trimmed,
+                            modelId = currentModel,
+                            controller = service,
+                            apiClient = client,
+                            customBlockedPackages = preferences.customBlockedPackages,
+                            stopSignal = { AndPilotAccessibilityService.emergencyStopRequested },
+                            onStepLog = { log ->
+                                stepLogs += log
+                                _executionBanner.value = log
+                                service.updateExecutionOverlay(log)
+                            },
+                        )
+                    } finally {
+                        service.hideExecutionOverlay()
+                    }
+
+                    if (stepLogs.isNotEmpty()) {
+                        dao.insertMessage(
+                            ChatMessageEntity(
+                                role = "system",
+                                content = stepLogs.joinToString("\n"),
+                                modelId = currentModel,
+                            ),
+                        )
+                    }
+
+                    val finalMessage = autonomousResult.fold(
+                        onSuccess = { summary -> summary },
+                        onFailure = { err -> err.message ?: "自律実行に失敗しました。" },
+                    )
+                    _executionBanner.value = finalMessage
+                    dao.insertMessage(
+                        ChatMessageEntity(
+                            role = if (autonomousResult.isSuccess) "assistant" else "system",
+                            content = finalMessage,
+                            modelId = currentModel,
+                        ),
+                    )
+                    return@launch
+                }
+
                 val response = client.sendPrompt(
                     prompt = trimmed,
+                    modelId = currentModel,
                     attachments = attachments,
                 )
 
@@ -192,6 +287,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmMaskedSend() {
         val blocked = _pendingPiiBlock.value ?: return
         _pendingPiiBlock.value = null
+        _pendingAttachments.value = blocked.maskedAttachments
         submitMessage(blocked.scanResult.redactedText, bypassPiiCheck = true)
     }
 
@@ -379,12 +475,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (cursor.moveToFirst() && nameIdx >= 0) cursor.getString(nameIdx) else null
         } ?: uri.lastPathSegment ?: "attachment"
 
+        var truncated = false
         val bytes = runCatching {
             resolver.openInputStream(uri)?.use { input ->
-                val raw = input.readBytes()
-                if (raw.size > MAX_ATTACHMENT_BYTES) raw.copyOf(MAX_ATTACHMENT_BYTES) else raw
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(ATTACHMENT_BUFFER_BYTES)
+                var totalRead = 0
+                val maxReadLimit = MAX_ATTACHMENT_BYTES + 1
+                while (totalRead < maxReadLimit) {
+                    val toRead = minOf(buffer.size, maxReadLimit - totalRead)
+                    val read = input.read(buffer, 0, toRead)
+                    if (read <= 0) break
+                    if (totalRead + read > MAX_ATTACHMENT_BYTES) {
+                        val allowed = MAX_ATTACHMENT_BYTES - totalRead
+                        if (allowed > 0) {
+                            out.write(buffer, 0, allowed)
+                        }
+                        truncated = true
+                        break
+                    }
+                    out.write(buffer, 0, read)
+                    totalRead += read
+                }
+                out.toByteArray()
             }
         }.getOrNull() ?: return null
+
+        if (truncated) {
+            _executionBanner.value = "添付ファイル「$displayName」は上限（2MB）を超えたため先頭 2MB のみ読み込みました。"
+        }
 
         return if (mimeType.startsWith("text/") || mimeType == "application/json") {
             ChatAttachment(
@@ -408,5 +527,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024 // 2 MB cap
+        private const val ATTACHMENT_BUFFER_BYTES = 8 * 1024 // 8 KB streaming buffer
     }
 }

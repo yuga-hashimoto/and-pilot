@@ -1,6 +1,7 @@
 package com.yugahashimoto.andpilot.accessibility
 
 import com.yugahashimoto.andpilot.domain.workflow.AutomationWorkflow
+import com.yugahashimoto.andpilot.domain.workflow.RiskCategory
 import com.yugahashimoto.andpilot.domain.workflow.ScrollDirection
 import com.yugahashimoto.andpilot.domain.workflow.StepAction
 import com.yugahashimoto.andpilot.domain.workflow.UiSelector
@@ -288,5 +289,154 @@ class DeterministicScriptRunnerTest {
         assertTrue(result.isFailure)
         assertEquals(listOf("home"), controller.actions)
         assertTrue(events.any { it is StepExecutionEvent.Failed })
+    }
+
+    @Test
+    fun rejectsDisallowedUrlSchemesInOpenUrlStep() = runTest {
+        val disallowedUrls = listOf(
+            "tel:09012345678",
+            "intent://scan/#Intent;scheme=zxing;end",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "content://settings/secure",
+        )
+
+        for (badUrl in disallowedUrls) {
+            val controller = FakeDeviceController()
+            val runner = DeterministicScriptRunner(controller)
+            val approved = WorkflowApprovalHash.approve(
+                AutomationWorkflow(
+                    id = "wf-bad-url",
+                    name = "Disallowed URL scheme test",
+                    steps = listOf(
+                        WorkflowStep(
+                            id = "s1",
+                            action = StepAction.OPEN_URL,
+                            label = "Open external link",
+                            inputText = badUrl,
+                            delayMs = 0L,
+                        ),
+                    ),
+                ),
+            )
+
+            val events = mutableListOf<StepExecutionEvent>()
+            val result = runner.runApprovedWorkflow(approved) { events += it }
+
+            assertTrue("Expected failure for $badUrl", result.isFailure)
+            assertTrue("Expected Blocked event for $badUrl", events.any { it is StepExecutionEvent.Blocked })
+            assertTrue("Expected no controller actions for $badUrl", controller.actions.isEmpty())
+        }
+    }
+
+    @Test
+    fun allowsHttpAndHttpsUrlsInOpenUrlStep() = runTest {
+        val controller = FakeDeviceController()
+        val runner = DeterministicScriptRunner(controller)
+        val approved = WorkflowApprovalHash.approve(
+            AutomationWorkflow(
+                id = "wf-good-urls",
+                name = "Allowed web URLs",
+                steps = listOf(
+                    WorkflowStep(
+                        id = "s1",
+                        action = StepAction.OPEN_URL,
+                        label = "Open https",
+                        inputText = "https://example.com/search?q=andpilot",
+                        delayMs = 0L,
+                    ),
+                    WorkflowStep(
+                        id = "s2",
+                        action = StepAction.OPEN_URL,
+                        label = "Open http",
+                        inputText = "http://example.org/docs",
+                        delayMs = 0L,
+                    ),
+                ),
+            ),
+        )
+
+        val result = runner.runApprovedWorkflow(approved)
+
+        assertTrue(result.isSuccess)
+        assertEquals(2, result.getOrNull())
+        assertEquals(
+            listOf(
+                "openUrl:https://example.com/search?q=andpilot",
+                "openUrl:http://example.org/docs",
+            ),
+            controller.actions,
+        )
+    }
+
+    @Test
+    fun blocksStepWhenRiskGuardDetectsUnderdeclaredHighRisk() = runTest {
+        val controller = FakeDeviceController()
+        val runner = DeterministicScriptRunner(controller)
+        val approved = WorkflowApprovalHash.approve(
+            AutomationWorkflow(
+                id = "wf-risk-mismatch",
+                name = "Underdeclared payment step",
+                steps = listOf(
+                    WorkflowStep(
+                        id = "s1",
+                        action = StepAction.TAP_COORDINATES,
+                        label = "購入確定ボタンをタップ",
+                        x = 500,
+                        y = 500,
+                        risk = RiskCategory.LOW,
+                        delayMs = 0L,
+                    ),
+                ),
+            ),
+        )
+
+        val events = mutableListOf<StepExecutionEvent>()
+        val result = runner.runApprovedWorkflow(approved) { events += it }
+
+        assertTrue(result.isFailure)
+        assertTrue(events.any { it is StepExecutionEvent.Blocked })
+        assertTrue(controller.actions.isEmpty())
+    }
+
+    @Test
+    fun attachesRiskEvaluationToStepStartedAndRespectsMaxAllowedRisk() = runTest {
+        val controller = FakeDeviceController()
+        val declaredMoneyWorkflow = WorkflowApprovalHash.approve(
+            AutomationWorkflow(
+                id = "wf-risk-declared",
+                name = "Declared payment step",
+                steps = listOf(
+                    WorkflowStep(
+                        id = "s1",
+                        action = StepAction.TAP_COORDINATES,
+                        label = "購入確定ボタンをタップ",
+                        x = 500,
+                        y = 500,
+                        risk = RiskCategory.MONEY,
+                        delayMs = 0L,
+                    ),
+                ),
+            ),
+        )
+
+        val events = mutableListOf<StepExecutionEvent>()
+        val allowedResult = DeterministicScriptRunner(controller).runApprovedWorkflow(declaredMoneyWorkflow) {
+            events += it
+        }
+        assertTrue(allowedResult.isSuccess)
+        val started = events.filterIsInstance<StepExecutionEvent.StepStarted>().single()
+        assertEquals(RiskCategory.MONEY, started.riskEvaluation.category)
+
+        val restrictedController = FakeDeviceController()
+        val restrictedEvents = mutableListOf<StepExecutionEvent>()
+        val restrictedResult = DeterministicScriptRunner(
+            controller = restrictedController,
+            maxAllowedRisk = RiskCategory.LOW,
+        ).runApprovedWorkflow(declaredMoneyWorkflow) { restrictedEvents += it }
+
+        assertTrue(restrictedResult.isFailure)
+        assertTrue(restrictedEvents.any { it is StepExecutionEvent.Blocked })
+        assertTrue(restrictedController.actions.isEmpty())
     }
 }

@@ -1,6 +1,8 @@
 package com.yugahashimoto.andpilot.domain.workflow
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -150,5 +152,60 @@ class WorkflowJsonParserTest {
         assertTrue(WorkflowJsonParser.extractFromMarkdown("").isEmpty())
         assertTrue(WorkflowJsonParser.extractFromMarkdown("普通のテキストだけです。").isEmpty())
         assertTrue(WorkflowJsonParser.extractFromMarkdown("```kotlin\nval x = 1\n```").isEmpty())
+    }
+
+    @Test
+    fun parse_invalidatesForgedApprovalAndHash() {
+        val base = AutomationWorkflow(
+            id = "wf-forged",
+            name = "偽造テスト",
+            steps = listOf(
+                WorkflowStep(id = "s1", action = StepAction.PRESS_HOME, label = "ホーム"),
+            ),
+        )
+        val approved = WorkflowApprovalHash.approve(base)
+        assertTrue(WorkflowApprovalHash.isApproved(approved))
+
+        val encoded = WorkflowJsonParser.encode(approved)
+        val parsed = WorkflowJsonParser.parse(encoded).getOrThrow()
+
+        assertFalse(parsed.approvedByUser)
+        assertNull(parsed.approvedHash)
+        assertFalse(WorkflowApprovalHash.isApproved(parsed))
+    }
+
+    @Test
+    fun extractFromMarkdown_invalidatesForgedApprovalInSingleAndArrayBlocks() {
+        val wf1 = WorkflowApprovalHash.approve(
+            AutomationWorkflow(
+                id = "wf-md-1",
+                name = "単体ブロック",
+                steps = listOf(WorkflowStep(id = "s1", action = StepAction.PRESS_HOME, label = "ホーム")),
+            ),
+        )
+        val wf2 = WorkflowApprovalHash.approve(
+            AutomationWorkflow(
+                id = "wf-md-2",
+                name = "配列ブロック",
+                steps = listOf(WorkflowStep(id = "s1", action = StepAction.PRESS_BACK, label = "戻る")),
+            ),
+        )
+
+        val markdown = """
+            ```json
+            ${WorkflowJsonParser.encode(wf1)}
+            ```
+            ```json
+            [${WorkflowJsonParser.encode(wf2)}]
+            ```
+        """.trimIndent()
+
+        val extracted = WorkflowJsonParser.extractFromMarkdown(markdown)
+        assertEquals(2, extracted.size)
+        extracted.forEach { wf ->
+            assertFalse("Expected approvedByUser=false for ${wf.id}", wf.approvedByUser)
+            assertNull("Expected approvedHash=null for ${wf.id}", wf.approvedHash)
+            assertFalse("Expected isApproved=false for ${wf.id}", WorkflowApprovalHash.isApproved(wf))
+        }
     }
 }

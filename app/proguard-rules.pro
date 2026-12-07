@@ -3,3 +3,5 @@
 -keep class com.yugahashimoto.andpilot.runtime.** { *; }
 -dontwarn org.tukaani.xz.**
 -dontwarn org.apache.commons.compress.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**

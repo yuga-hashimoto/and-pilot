@@ -22,7 +22,27 @@ data class ScreenSnapshot(
     val nodes: List<UiNodeSnapshot>,
     val hasMoreAbove: Boolean = false,
     val hasMoreBelow: Boolean = false,
+    val screenWidthPx: Int = 1080,
+    val screenHeightPx: Int = 2400,
 )
+
+object UrlSchemeValidator {
+    private val ALLOWED_SCHEMES = setOf("http", "https")
+
+    fun isAllowedWebUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.any { it.isISOControl() || it.isWhitespace() }) return false
+        val schemeSeparator = trimmed.indexOf("://")
+        if (schemeSeparator <= 0) return false
+        val scheme = trimmed.substring(0, schemeSeparator).lowercase()
+        if (scheme !in ALLOWED_SCHEMES) return false
+        val afterScheme = trimmed.substring(schemeSeparator + 3)
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        val host = authority.substringAfter('@').substringBefore(':')
+        return host.isNotBlank()
+    }
+}
 
 interface DeviceController {
     suspend fun getCurrentScreen(): ScreenSnapshot

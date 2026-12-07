@@ -123,16 +123,29 @@ fun ChatScreen(
         if (uri != null) viewModel.addAttachmentFromUri(uri)
     }
 
+    fun combineVoiceText(base: String, spoken: String): String = when {
+        spoken.isBlank() -> base
+        base.isBlank() -> spoken
+        else -> "$base $spoken"
+    }
+
+    val startOrStopVoice = {
+        val baseInputText = inputText.trimEnd()
+        viewModel.toggleVoiceInput(
+            onPartial = { partial ->
+                inputText = combineVoiceText(baseInputText, partial)
+            },
+            onFinal = { finalText ->
+                inputText = combineVoiceText(baseInputText, finalText)
+            },
+        )
+    }
+
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            viewModel.toggleVoiceInput(
-                onPartial = { partial -> inputText = partial },
-                onFinal = { finalText ->
-                    inputText = if (inputText.isBlank()) finalText else "$inputText $finalText"
-                },
-            )
+            startOrStopVoice()
         }
     }
 
@@ -489,12 +502,7 @@ fun ChatScreen(
                                 Manifest.permission.RECORD_AUDIO,
                             ) == PackageManager.PERMISSION_GRANTED
                             if (hasAudioPerm) {
-                                viewModel.toggleVoiceInput(
-                                    onPartial = { partial -> inputText = partial },
-                                    onFinal = { finalText ->
-                                        inputText = if (inputText.isBlank()) finalText else "$inputText $finalText"
-                                    },
-                                )
+                                startOrStopVoice()
                             } else {
                                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
@@ -526,8 +534,13 @@ fun ChatScreen(
                             val toSend = inputText
                             if (toSend.isNotBlank() || attachments.isNotEmpty()) {
                                 val privacyTier = ModelPrivacyClassifier.classify(selectedModelId).tier
-                                val willBlock = privacyTier == PrivacyTier.TIER_C_FREE_OR_TRAINING &&
-                                    PiiScanner.scan(toSend).hasFindings
+                                val willBlock = privacyTier == PrivacyTier.TIER_C_FREE_OR_TRAINING && (
+                                    PiiScanner.scan(toSend).hasFindings ||
+                                        attachments.any { att ->
+                                            !att.textContent.isNullOrEmpty() &&
+                                                PiiScanner.scan(att.textContent).hasFindings
+                                        }
+                                    )
                                 if (!willBlock) {
                                     inputText = ""
                                 }

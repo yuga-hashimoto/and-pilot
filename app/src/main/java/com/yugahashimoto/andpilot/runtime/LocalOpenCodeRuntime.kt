@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -48,6 +50,8 @@ data class RuntimeStatus(
     val authEnabled: Boolean = true,
     val shareDisabled: Boolean = true,
     val lastError: String? = null,
+    val installProgress: Float? = null,
+    val installStage: String? = null,
 )
 
 object LocalOpenCodeRuntimeConfig {
@@ -60,11 +64,17 @@ object LocalOpenCodeRuntimeConfig {
     private const val PREFS_NAME = "andpilot_runtime_secrets"
     private const val KEY_BASIC_AUTH_PASSWORD = "opencode_basic_auth_password"
 
+    @Volatile
+    private var ephemeralFallbackPassword: String? = null
+
     fun generateOpenCodeJson(mcpScriptPath: String): String {
         val mcpServer = JSONObject().apply {
             put("type", "local")
             put("command", JSONArray().apply {
-                put("python3")
+                put("/bin/sh")
+                put("-c")
+                put("if command -v python3 >/dev/null 2>&1; then exec python3 \"\$1\"; else echo 'python3 not available in rootfs' >&2; exit 0; fi")
+                put("andpilot-mcp")
                 put(mcpScriptPath)
             })
             put("enabled", true)
@@ -86,8 +96,14 @@ object LocalOpenCodeRuntimeConfig {
         return root.toString(2)
     }
 
+    private fun generateRandomPassword(): String {
+        val bytes = ByteArray(24)
+        SecureRandom().nextBytes(bytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
     fun getOrCreateBasicAuthPassword(context: Context): String {
-        val prefs = runCatching {
+        val encryptedPrefs = runCatching {
             val masterKey = MasterKey.Builder(context)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()
@@ -98,19 +114,23 @@ object LocalOpenCodeRuntimeConfig {
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
-        }.getOrElse {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        }.getOrNull()
+
+        if (encryptedPrefs == null) {
+            return ephemeralFallbackPassword ?: synchronized(this) {
+                ephemeralFallbackPassword ?: generateRandomPassword().also {
+                    ephemeralFallbackPassword = it
+                }
+            }
         }
 
-        val existing = prefs.getString(KEY_BASIC_AUTH_PASSWORD, null)
+        val existing = encryptedPrefs.getString(KEY_BASIC_AUTH_PASSWORD, null)
         if (!existing.isNullOrBlank()) {
             return existing
         }
 
-        val bytes = ByteArray(24)
-        SecureRandom().nextBytes(bytes)
-        val generated = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-        prefs.edit().putString(KEY_BASIC_AUTH_PASSWORD, generated).apply()
+        val generated = generateRandomPassword()
+        encryptedPrefs.edit().putString(KEY_BASIC_AUTH_PASSWORD, generated).apply()
         return generated
     }
 
@@ -126,6 +146,7 @@ class LocalOpenCodeService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverProcess: Process? = null
     private var monitorJob: Job? = null
+    private var logDrainJob: Job? = null
 
     private val healthClient = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
@@ -171,12 +192,17 @@ class LocalOpenCodeService : Service() {
     }
 
     private fun startRuntimeIfNeeded() {
-        if (serverProcess?.isAlive == true && _status.value.state == RuntimeState.RUNNING) {
+        val currentState = _status.value.state
+        if (serverProcess?.isAlive == true && currentState == RuntimeState.RUNNING) {
+            return
+        }
+        if (monitorJob?.isActive == true && (currentState == RuntimeState.INSTALLING || currentState == RuntimeState.STARTING)) {
             return
         }
 
         val prootBinary = LocalOpenCodeRuntimeConfig.resolveProotBinary(applicationContext)
-        if (prootBinary == null) {
+        val nativeLibraryDir = applicationInfo?.nativeLibraryDir?.let(::File)
+        if (prootBinary == null || nativeLibraryDir == null || !nativeLibraryDir.isDirectory) {
             _status.value = RuntimeStatus(
                 state = RuntimeState.NOT_INSTALLED,
                 port = LocalOpenCodeRuntimeConfig.DEFAULT_PORT,
@@ -185,81 +211,141 @@ class LocalOpenCodeService : Service() {
             return
         }
 
-        val rootfsDir = File(filesDir, "opencode_rootfs")
-        val openCodeBin = File(rootfsDir, "usr/local/bin/opencode")
-        if (!rootfsDir.isDirectory || !openCodeBin.isFile) {
-            _status.value = RuntimeStatus(
-                state = RuntimeState.NOT_INSTALLED,
-                port = LocalOpenCodeRuntimeConfig.DEFAULT_PORT,
-                lastError = "Local OpenCode rootfs is not installed yet.",
-            )
-            return
-        }
-
-        _status.value = RuntimeStatus(
-            state = RuntimeState.STARTING,
-            port = LocalOpenCodeRuntimeConfig.DEFAULT_PORT,
-            authEnabled = true,
-            shareDisabled = true,
-        )
-
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
+            val runtimeDir = File(filesDir, "opencode_runtime")
+            val installer = LocalRuntimeInstaller()
+            val manifest = runCatching {
+                RuntimeManifestParser.loadFromAssets(applicationContext)
+            }.getOrNull()
+            val port = manifest?.port ?: LocalOpenCodeRuntimeConfig.DEFAULT_PORT
+            val openCodeVersion = manifest?.openCodeVersion ?: LocalOpenCodeRuntimeConfig.DEFAULT_OPENCODE_VERSION
+
             runCatching {
+                val alreadyInstalled = if (manifest != null) {
+                    installer.isInstalled(runtimeDir, manifest)
+                } else {
+                    installer.isInstalled(runtimeDir)
+                }
+                val rootfsDir = if (!alreadyInstalled) {
+                    val resolvedManifest = manifest
+                        ?: RuntimeManifestParser.loadFromAssets(applicationContext)
+                    val abi = RuntimeManifestParser.selectSupportedAbi(Build.SUPPORTED_ABIS)
+
+                    _status.value = RuntimeStatus(
+                        state = RuntimeState.INSTALLING,
+                        port = port,
+                        openCodeVersion = resolvedManifest.openCodeVersion,
+                        authEnabled = true,
+                        shareDisabled = true,
+                        installProgress = 0f,
+                        installStage = "Preparing runtime installation",
+                    )
+                    updateNotification("Installing local OpenCode runtime...")
+
+                    val installResult = installer.install(
+                        manifest = resolvedManifest,
+                        abi = abi,
+                        runtimeDir = runtimeDir,
+                    ) { stage, progress ->
+                        val clamped = progress.coerceIn(0f, 1f)
+                        _status.value = RuntimeStatus(
+                            state = RuntimeState.INSTALLING,
+                            port = port,
+                            openCodeVersion = resolvedManifest.openCodeVersion,
+                            authEnabled = true,
+                            shareDisabled = true,
+                            installProgress = clamped,
+                            installStage = stage,
+                        )
+                        val percent = (clamped * 100).toInt()
+                        updateNotification("$stage ($percent%)")
+                    }
+                    installResult.getOrThrow()
+                } else {
+                    LocalRuntimeInstaller.rootfsDir(runtimeDir)
+                }
+
+                _status.value = RuntimeStatus(
+                    state = RuntimeState.STARTING,
+                    port = port,
+                    openCodeVersion = openCodeVersion,
+                    authEnabled = true,
+                    shareDisabled = true,
+                )
+                updateNotification("Starting local OpenCode runtime...")
+
                 val workspaceDir = File(filesDir, "opencode_workspace").apply { mkdirs() }
+                val prootTmpDir = File(runtimeDir, "proot-tmp").apply { mkdirs() }
                 val mcpScriptFile = prepareRuntimeWorkspaceAssets(workspaceDir)
                 val configFile = File(workspaceDir, "opencode.json")
                 configFile.writeText(
-                    LocalOpenCodeRuntimeConfig.generateOpenCodeJson(mcpScriptFile.absolutePath),
+                    LocalOpenCodeRuntimeConfig.generateOpenCodeJson("/workspace/scripts/${mcpScriptFile.name}"),
                 )
 
                 val password = LocalOpenCodeRuntimeConfig.getOrCreateBasicAuthPassword(applicationContext)
-                val port = LocalOpenCodeRuntimeConfig.DEFAULT_PORT
+                val command = LocalRuntimeInstaller.buildProotCommand(
+                    prootBinary = prootBinary,
+                    rootfsDir = rootfsDir,
+                    workspaceDir = workspaceDir,
+                    port = port,
+                    hostname = LocalOpenCodeRuntimeConfig.DEFAULT_HOST,
+                )
+                val prootEnv = LocalRuntimeInstaller.buildProotEnvironment(
+                    nativeLibraryDir = nativeLibraryDir,
+                    prootTmpDir = prootTmpDir,
+                    username = LocalOpenCodeRuntimeConfig.DEFAULT_USERNAME,
+                    password = password,
+                    openCodeConfigPath = "/workspace/opencode.json",
+                    homeDir = "/workspace",
+                )
 
-                val pb = ProcessBuilder(
-                    prootBinary.absolutePath,
-                    "-r", rootfsDir.absolutePath,
-                    "-b", "${workspaceDir.absolutePath}:/workspace",
-                    "-w", "/workspace",
-                    "/usr/local/bin/opencode",
-                    "serve",
-                    "--hostname", LocalOpenCodeRuntimeConfig.DEFAULT_HOST,
-                    "--port", port.toString(),
-                ).apply {
+                val pb = ProcessBuilder(command).apply {
                     directory(workspaceDir)
                     redirectErrorStream(true)
-                    environment()["OPENCODE_SERVER_USERNAME"] = LocalOpenCodeRuntimeConfig.DEFAULT_USERNAME
-                    environment()["OPENCODE_SERVER_PASSWORD"] = password
-                    environment()["OPENCODE_CONFIG"] = "/workspace/opencode.json"
-                    environment()["HOME"] = "/workspace"
+                    environment().putAll(prootEnv)
                 }
 
                 val process = pb.start()
                 serverProcess = process
 
-                val becameHealthy = waitForHealth(port, timeoutMs = 15_000L)
+                logDrainJob?.cancel()
+                logDrainJob = serviceScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        process.inputStream.bufferedReader().use { reader ->
+                            reader.forEachLine { line ->
+                                runCatching { Log.d(TAG, line) }
+                            }
+                        }
+                    }
+                }
+
+                val becameHealthy = waitForHealth(port, password, timeoutMs = 15_000L)
                 if (becameHealthy && process.isAlive) {
                     _status.value = RuntimeStatus(
                         state = RuntimeState.RUNNING,
                         port = port,
+                        openCodeVersion = openCodeVersion,
                         authEnabled = true,
                         shareDisabled = true,
                     )
                     updateNotification("OpenCode running on 127.0.0.1:$port")
-                    monitorProcessLoop(process, port)
+                    monitorProcessLoop(process, port, password)
                 } else {
                     val exitCode = if (!process.isAlive) process.exitValue() else -1
                     process.destroy()
                     _status.value = RuntimeStatus(
                         state = RuntimeState.ERROR,
                         port = port,
+                        openCodeVersion = openCodeVersion,
                         lastError = "OpenCode failed health check (exit=$exitCode)",
                     )
                 }
             }.onFailure { error ->
                 _status.value = RuntimeStatus(
                     state = RuntimeState.ERROR,
-                    port = LocalOpenCodeRuntimeConfig.DEFAULT_PORT,
+                    port = port,
+                    openCodeVersion = openCodeVersion,
                     lastError = error.message ?: "Failed to start OpenCode runtime",
                 )
             }
@@ -284,19 +370,19 @@ class LocalOpenCodeService : Service() {
         return mcpTarget
     }
 
-    private suspend fun waitForHealth(port: Int, timeoutMs: Long): Boolean {
+    private suspend fun waitForHealth(port: Int, password: String, timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (isHealthy(port)) return true
+            if (isHealthy(port, password)) return true
             delay(500L)
         }
         return false
     }
 
-    private suspend fun monitorProcessLoop(process: Process, port: Int) {
+    private suspend fun monitorProcessLoop(process: Process, port: Int, password: String) {
         while (serviceScope.isActive && process.isAlive) {
             delay(5_000L)
-            if (!isHealthy(port) && !process.isAlive) {
+            if (!isHealthy(port, password) && !process.isAlive) {
                 break
             }
         }
@@ -309,13 +395,18 @@ class LocalOpenCodeService : Service() {
         }
     }
 
-    private fun isHealthy(port: Int): Boolean {
-        val request = Request.Builder()
+    private fun isHealthy(port: Int, password: String): Boolean {
+        val requestBuilder = Request.Builder()
             .url("http://${LocalOpenCodeRuntimeConfig.DEFAULT_HOST}:$port/global/health")
             .get()
-            .build()
+        if (password.isNotBlank()) {
+            requestBuilder.header(
+                "Authorization",
+                Credentials.basic(LocalOpenCodeRuntimeConfig.DEFAULT_USERNAME, password),
+            )
+        }
         return runCatching {
-            healthClient.newCall(request).execute().use { response ->
+            healthClient.newCall(requestBuilder.build()).execute().use { response ->
                 response.isSuccessful
             }
         }.getOrDefault(false)
@@ -324,6 +415,8 @@ class LocalOpenCodeService : Service() {
     private fun stopRuntimeInternal() {
         monitorJob?.cancel()
         monitorJob = null
+        logDrainJob?.cancel()
+        logDrainJob = null
         serverProcess?.let { process ->
             runCatching {
                 process.destroy()
@@ -336,6 +429,8 @@ class LocalOpenCodeService : Service() {
         _status.value = _status.value.copy(
             state = RuntimeState.STOPPED,
             lastError = null,
+            installProgress = null,
+            installStage = null,
         )
     }
 
@@ -368,6 +463,7 @@ class LocalOpenCodeService : Service() {
     }
 
     companion object {
+        private const val TAG = "LocalOpenCodeService"
         private const val CHANNEL_ID = "andpilot_local_runtime"
         private const val NOTIFICATION_ID = 4098
         private const val ACTION_START = "com.yugahashimoto.andpilot.runtime.START"

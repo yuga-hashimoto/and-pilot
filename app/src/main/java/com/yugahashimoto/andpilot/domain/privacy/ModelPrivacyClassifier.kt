@@ -26,10 +26,28 @@ object ModelPrivacyClassifier {
         "llama.cpp/",
     )
 
-    private val localHostTokens = listOf(
-        "127.0.0.1",
-        "localhost",
-        "[::1]",
+    private val localUrlPrefixes = listOf(
+        "http://127.0.0.1:",
+        "http://127.0.0.1/",
+        "https://127.0.0.1:",
+        "https://127.0.0.1/",
+        "http://localhost:",
+        "http://localhost/",
+        "https://localhost:",
+        "https://localhost/",
+        "http://[::1]:",
+        "http://[::1]/",
+        "https://[::1]:",
+        "https://[::1]/",
+    )
+
+    private val localUrlExact = setOf(
+        "http://127.0.0.1",
+        "https://127.0.0.1",
+        "http://localhost",
+        "https://localhost",
+        "http://[::1]",
+        "https://[::1]",
     )
 
     private val commercialPrefixes = listOf(
@@ -54,17 +72,6 @@ object ModelPrivacyClassifier {
             )
         }
 
-        if (isLocalOrZdr(normalized)) {
-            return ModelPrivacyInfo(
-                modelId = trimmedId,
-                displayName = resolvedName,
-                tier = PrivacyTier.TIER_A_LOCAL_OR_ZDR,
-                warningMessage = "",
-                isFreeModel = false,
-                mayTrainOnData = false,
-            )
-        }
-
         if (isFreeOrTrainingModel(normalized)) {
             return ModelPrivacyInfo(
                 modelId = trimmedId,
@@ -73,6 +80,17 @@ object ModelPrivacyClassifier {
                 warningMessage = "無料またはテスト提供モデルのため、入力データや画面情報がモデルの学習・改善に使われる可能性があります。機密情報や個人情報を送信しないでください。",
                 isFreeModel = true,
                 mayTrainOnData = true,
+            )
+        }
+
+        if (isLocalOrZdr(normalized)) {
+            return ModelPrivacyInfo(
+                modelId = trimmedId,
+                displayName = resolvedName,
+                tier = PrivacyTier.TIER_A_LOCAL_OR_ZDR,
+                warningMessage = "",
+                isFreeModel = false,
+                mayTrainOnData = false,
             )
         }
 
@@ -110,7 +128,8 @@ object ModelPrivacyClassifier {
 
     private fun isLocalOrZdr(normalized: String): Boolean {
         if (localPrefixes.any { normalized.startsWith(it) }) return true
-        if (localHostTokens.any { normalized.contains(it) }) return true
+        if (normalized in localUrlExact) return true
+        if (localUrlPrefixes.any { normalized.startsWith(it) }) return true
         return false
     }
 

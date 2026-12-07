@@ -57,20 +57,24 @@ object ScheduleGuard {
                 message = "Invalid workflow JSON: ${err.message}",
             )
         }
-        val baseResult = validate(parsed)
-        if (baseResult is ScheduleGuardResult.Rejected) {
-            return baseResult
+        if (storedApprovalHash.isNullOrBlank()) {
+            return ScheduleGuardResult.Rejected(
+                reason = ScheduleRejectionReason.UNAPPROVED,
+                message = "Workflow '${parsed.name}' has no stored approval hash and requires approval.",
+            )
         }
-        if (storedApprovalHash != null) {
-            val expectedHash = WorkflowApprovalHash.compute(parsed)
-            if (!storedApprovalHash.equals(expectedHash, ignoreCase = true)) {
-                return ScheduleGuardResult.Rejected(
-                    reason = ScheduleRejectionReason.HASH_MISMATCH,
-                    message = "Stored schedule approval hash does not match workflow content.",
-                )
-            }
+        val expectedHash = WorkflowApprovalHash.compute(parsed)
+        if (!storedApprovalHash.equals(expectedHash, ignoreCase = true)) {
+            return ScheduleGuardResult.Rejected(
+                reason = ScheduleRejectionReason.HASH_MISMATCH,
+                message = "Stored schedule approval hash does not match workflow content.",
+            )
         }
-        return baseResult
+        val verifiedWorkflow = parsed.copy(
+            approvedByUser = true,
+            approvedHash = expectedHash,
+        )
+        return validate(verifiedWorkflow)
     }
 
     fun needsReapproval(

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -117,6 +118,34 @@ fun OpenCodeStatusSheet(
                 }
             }
 
+            if (runtimeStatus.state == RuntimeState.INSTALLING &&
+                (runtimeStatus.installProgress != null || !runtimeStatus.installStage.isNullOrBlank())
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val progress = runtimeStatus.installProgress
+                    if (progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (!runtimeStatus.installStage.isNullOrBlank()) {
+                        Text(
+                            text = runtimeStatus.installStage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             if (!runtimeStatus.lastError.isNullOrBlank()) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
@@ -133,13 +162,17 @@ fun OpenCodeStatusSheet(
                 }
             }
 
+            val isActiveOrInstalling = runtimeStatus.state == RuntimeState.RUNNING ||
+                runtimeStatus.state == RuntimeState.STARTING ||
+                runtimeStatus.state == RuntimeState.INSTALLING
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
                     onClick = onStartServer,
-                    enabled = runtimeStatus.state != RuntimeState.RUNNING && runtimeStatus.state != RuntimeState.STARTING,
+                    enabled = !isActiveOrInstalling,
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
@@ -152,7 +185,7 @@ fun OpenCodeStatusSheet(
                 }
                 OutlinedButton(
                     onClick = onStopServer,
-                    enabled = runtimeStatus.state == RuntimeState.RUNNING || runtimeStatus.state == RuntimeState.STARTING,
+                    enabled = isActiveOrInstalling,
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(

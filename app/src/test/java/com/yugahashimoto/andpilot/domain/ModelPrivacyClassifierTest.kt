@@ -100,4 +100,29 @@ class ModelPrivacyClassifierTest {
         assertTrue(catalog.all { it.displayName.isNotBlank() })
         assertTrue(catalog.any { it.modelId == "opencode/big-pickle" && it.tier == PrivacyTier.TIER_C_FREE_OR_TRAINING })
     }
+
+    @Test
+    fun classify_freeModelContainingLocalhost_isTierCNotTierA() {
+        val info = ModelPrivacyClassifier.classify("openrouter/localhost-model:free")
+        assertEquals(PrivacyTier.TIER_C_FREE_OR_TRAINING, info.tier)
+        assertTrue(info.isFreeModel)
+        assertTrue(info.mayTrainOnData)
+        assertTrue(info.warningMessage.isNotBlank())
+    }
+
+    @Test
+    fun classify_spoofedLocalHostnamesAndFreeLocalModels_areNotTierA() {
+        val nonLocalIds = listOf(
+            "openrouter/localhost-model",
+            "provider/127.0.0.1-proxy",
+            "http://localhost.evil.com/v1/chat",
+            "http://127.0.0.1.attacker.example/v1",
+            "ollama/local-model:free",
+        )
+        for (id in nonLocalIds) {
+            val info = ModelPrivacyClassifier.classify(id)
+            assertEquals("Expected Tier C for $id", PrivacyTier.TIER_C_FREE_OR_TRAINING, info.tier)
+            assertTrue("Expected mayTrainOnData=true for $id", info.mayTrainOnData)
+        }
+    }
 }

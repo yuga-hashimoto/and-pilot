@@ -1,7 +1,10 @@
 package com.yugahashimoto.andpilot.accessibility
 
+import com.yugahashimoto.andpilot.domain.privacy.RiskEvaluation
+import com.yugahashimoto.andpilot.domain.privacy.RiskGuard
 import com.yugahashimoto.andpilot.domain.privacy.SensitiveAppGuard
 import com.yugahashimoto.andpilot.domain.workflow.AutomationWorkflow
+import com.yugahashimoto.andpilot.domain.workflow.RiskCategory
 import com.yugahashimoto.andpilot.domain.workflow.ScrollDirection
 import com.yugahashimoto.andpilot.domain.workflow.StepAction
 import com.yugahashimoto.andpilot.domain.workflow.UiSelector
@@ -10,7 +13,12 @@ import com.yugahashimoto.andpilot.domain.workflow.WorkflowStep
 import kotlinx.coroutines.delay
 
 sealed class StepExecutionEvent {
-    data class StepStarted(val stepIndex: Int, val total: Int, val step: WorkflowStep) : StepExecutionEvent()
+    data class StepStarted(
+        val stepIndex: Int,
+        val total: Int,
+        val step: WorkflowStep,
+        val riskEvaluation: RiskEvaluation = RiskGuard.evaluateStep(step),
+    ) : StepExecutionEvent()
     data class StepSucceeded(val stepIndex: Int, val step: WorkflowStep) : StepExecutionEvent()
     data class HumanHandoffRequired(val reason: String, val step: WorkflowStep) : StepExecutionEvent()
     data class Blocked(val reason: String, val step: WorkflowStep?) : StepExecutionEvent()
@@ -21,6 +29,7 @@ sealed class StepExecutionEvent {
 class DeterministicScriptRunner(
     private val controller: DeviceController,
     private val customBlockedPackages: Set<String> = emptySet(),
+    private val maxAllowedRisk: RiskCategory? = null,
     private val stopSignal: () -> Boolean = { false },
 ) {
     suspend fun runApprovedWorkflow(
@@ -76,7 +85,37 @@ class DeterministicScriptRunner(
                 return Result.failure(SecurityException(reason))
             }
 
-            onEvent(StepExecutionEvent.StepStarted(stepIndex = index, total = activeSteps.size, step = step))
+            val riskEvaluation = RiskGuard.evaluateStep(step)
+            if (riskEvaluation.requiresExplicitConfirmation &&
+                riskEvaluation.category.ordinal > step.risk.ordinal
+            ) {
+                val reason = "Step '${step.label}' risk mismatch (${step.risk} -> ${riskEvaluation.category}): ${riskEvaluation.reason}"
+                onEvent(StepExecutionEvent.Blocked(reason = reason, step = step))
+                return Result.failure(SecurityException(reason))
+            }
+            if (maxAllowedRisk != null && riskEvaluation.category.ordinal > maxAllowedRisk.ordinal) {
+                val reason = "Step '${step.label}' risk (${riskEvaluation.category}) exceeds maxAllowedRisk ($maxAllowedRisk): ${riskEvaluation.reason}"
+                onEvent(StepExecutionEvent.Blocked(reason = reason, step = step))
+                return Result.failure(SecurityException(reason))
+            }
+
+            if (step.action == StepAction.OPEN_URL) {
+                val rawUrl = step.inputText.orEmpty()
+                if (!UrlSchemeValidator.isAllowedWebUrl(rawUrl)) {
+                    val reason = "OPEN_URL step rejected due to disallowed URL scheme (only http:// and https:// are permitted): '$rawUrl'"
+                    onEvent(StepExecutionEvent.Blocked(reason = reason, step = step))
+                    return Result.failure(SecurityException(reason))
+                }
+            }
+
+            onEvent(
+                StepExecutionEvent.StepStarted(
+                    stepIndex = index,
+                    total = activeSteps.size,
+                    step = step,
+                    riskEvaluation = riskEvaluation,
+                ),
+            )
 
             if (step.action == StepAction.INPUT_TEXT) {
                 val targetNode = resolveNode(currentScreen, step.selector)
@@ -137,6 +176,7 @@ class DeterministicScriptRunner(
             }
             StepAction.OPEN_URL -> {
                 val url = step.inputText ?: return false
+                if (!UrlSchemeValidator.isAllowedWebUrl(url)) return false
                 controller.openUrl(url)
             }
             StepAction.TAP_COORDINATES -> {

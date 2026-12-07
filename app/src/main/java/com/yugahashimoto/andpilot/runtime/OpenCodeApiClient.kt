@@ -89,8 +89,16 @@ class OpenCodeApiClient(
         }.getOrNull()
     }
 
+    private data class MessageAttemptResult(
+        val isSuccess: Boolean,
+        val statusCode: Int?,
+        val text: String?,
+        val errorDetail: String?,
+    )
+
     suspend fun sendPrompt(
         prompt: String,
+        modelId: String = "opencode/big-pickle",
         attachments: List<ChatAttachment> = emptyList(),
         sessionId: String? = null,
     ): OpenCodeResponse = withContext(Dispatchers.IO) {
@@ -99,13 +107,69 @@ class OpenCodeApiClient(
             return@withContext buildOfflineDemoResponse(prompt, attachments)
         }
 
-        val resolvedSessionId = sessionId ?: cachedSessionId ?: createSession()?.also {
+        val initialSessionId = sessionId ?: cachedSessionId ?: createSession()?.also {
             cachedSessionId = it
         }
-        if (resolvedSessionId.isNullOrBlank()) {
-            return@withContext buildOfflineDemoResponse(prompt, attachments)
+        if (initialSessionId.isNullOrBlank()) {
+            return@withContext OpenCodeResponse(
+                text = "OpenCode サーバーは稼働中ですが、セッションの作成に失敗しました。認証情報やサーバー状態を確認してください。",
+                extractedWorkflows = emptyList(),
+                isMockFallback = false,
+            )
         }
 
+        val payload = buildMessagePayload(prompt, modelId, attachments)
+
+        val firstAttempt = executeMessageRequest(initialSessionId, payload)
+        val finalAttempt = if (!firstAttempt.isSuccess && firstAttempt.statusCode == 404) {
+            cachedSessionId = null
+            val recreatedSessionId = createSession()?.also { cachedSessionId = it }
+            if (recreatedSessionId.isNullOrBlank()) {
+                MessageAttemptResult(
+                    isSuccess = false,
+                    statusCode = 404,
+                    text = null,
+                    errorDetail = "セッションの再作成に失敗しました。",
+                )
+            } else {
+                executeMessageRequest(recreatedSessionId, payload)
+            }
+        } else {
+            firstAttempt
+        }
+
+        if (!finalAttempt.isSuccess) {
+            val codeLabel = finalAttempt.statusCode?.let { "HTTP $it" } ?: "通信エラー"
+            val detail = finalAttempt.errorDetail?.takeIf { it.isNotBlank() } ?: "詳細不明"
+            return@withContext OpenCodeResponse(
+                text = "OpenCode サーバーへのリクエストに失敗しました（$codeLabel）: $detail",
+                extractedWorkflows = emptyList(),
+                isMockFallback = false,
+            )
+        }
+
+        val remoteResult = finalAttempt.text.orEmpty()
+        if (remoteResult.isBlank()) {
+            return@withContext OpenCodeResponse(
+                text = "OpenCode サーバーから空の応答が返されました。",
+                extractedWorkflows = emptyList(),
+                isMockFallback = false,
+            )
+        }
+
+        val workflows = WorkflowJsonParser.extractFromMarkdown(remoteResult)
+        OpenCodeResponse(
+            text = remoteResult,
+            extractedWorkflows = workflows,
+            isMockFallback = false,
+        )
+    }
+
+    private fun buildMessagePayload(
+        prompt: String,
+        modelId: String,
+        attachments: List<ChatAttachment>,
+    ): JSONObject {
         val parts = JSONArray().apply {
             put(
                 JSONObject().apply {
@@ -134,34 +198,65 @@ class OpenCodeApiClient(
             }
         }
 
-        val bodyJson = JSONObject().apply {
+        return JSONObject().apply {
             put("parts", parts)
+            val trimmedModel = modelId.trim()
+            if (trimmedModel.isNotEmpty() && !trimmedModel.contains("://")) {
+                val slashIndex = trimmedModel.indexOf('/')
+                if (slashIndex > 0 && slashIndex < trimmedModel.length - 1) {
+                    val provider = trimmedModel.substring(0, slashIndex).trim()
+                    val model = trimmedModel.substring(slashIndex + 1).trim()
+                    if (provider.isNotEmpty() && model.isNotEmpty()) {
+                        put(
+                            "model",
+                            JSONObject().apply {
+                                put("providerID", provider)
+                                put("modelID", model)
+                            },
+                        )
+                    }
+                }
+            }
         }
+    }
 
+    private fun executeMessageRequest(
+        targetSessionId: String,
+        payload: JSONObject,
+    ): MessageAttemptResult {
         val request = Request.Builder()
-            .url("${baseUrl.trimEnd('/')}/session/$resolvedSessionId/message")
+            .url("${baseUrl.trimEnd('/')}/session/$targetSessionId/message")
             .applyAuth()
-            .post(bodyJson.toString().toRequestBody(jsonMediaType))
+            .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
 
-        val remoteResult = runCatching {
+        return runCatching {
             httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
                 val raw = response.body?.string().orEmpty()
-                extractAssistantText(raw)
+                if (!response.isSuccessful) {
+                    MessageAttemptResult(
+                        isSuccess = false,
+                        statusCode = response.code,
+                        text = null,
+                        errorDetail = raw.trim().take(200).ifBlank { response.message },
+                    )
+                } else {
+                    MessageAttemptResult(
+                        isSuccess = true,
+                        statusCode = response.code,
+                        text = extractAssistantText(raw),
+                        errorDetail = null,
+                    )
+                }
             }
-        }.getOrNull()
-
-        if (remoteResult.isNullOrBlank()) {
-            return@withContext buildOfflineDemoResponse(prompt, attachments)
+        }.getOrElse { error ->
+            MessageAttemptResult(
+                isSuccess = false,
+                statusCode = null,
+                text = null,
+                errorDetail = error.message ?: error.javaClass.simpleName,
+            )
         }
-
-        val workflows = WorkflowJsonParser.extractFromMarkdown(remoteResult)
-        OpenCodeResponse(
-            text = remoteResult,
-            extractedWorkflows = workflows,
-            isMockFallback = false,
-        )
     }
 
     private fun extractAssistantText(rawBody: String): String {

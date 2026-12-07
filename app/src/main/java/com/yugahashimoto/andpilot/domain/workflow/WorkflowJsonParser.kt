@@ -20,7 +20,8 @@ object WorkflowJsonParser {
             return Result.failure(IllegalArgumentException("Workflow JSON must not be blank"))
         }
         return runCatching {
-            json.decodeFromString(AutomationWorkflow.serializer(), trimmed)
+            val decoded = json.decodeFromString(AutomationWorkflow.serializer(), trimmed)
+            WorkflowApprovalHash.invalidateApproval(decoded)
         }
     }
 
@@ -37,7 +38,7 @@ object WorkflowJsonParser {
                 runCatching {
                     json.decodeFromString(ListSerializer(AutomationWorkflow.serializer()), block)
                 }.getOrNull()?.let { list ->
-                    results.addAll(list)
+                    results.addAll(list.map(WorkflowApprovalHash::invalidateApproval))
                 }
             }
         }

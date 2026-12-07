@@ -9,6 +9,8 @@ import com.yugahashimoto.andpilot.accessibility.StepExecutionEvent
 import com.yugahashimoto.andpilot.data.AndPilotDatabase
 import com.yugahashimoto.andpilot.data.AppPreferences
 import com.yugahashimoto.andpilot.data.ExecutionLogEntity
+import com.yugahashimoto.andpilot.data.ScheduleEntity
+import java.util.Calendar
 
 class ScheduleWorker(
     appContext: Context,
@@ -17,9 +19,13 @@ class ScheduleWorker(
 
     override suspend fun doWork(): Result {
         val scheduleId = inputData.getString(KEY_SCHEDULE_ID) ?: return Result.failure()
+        val isManualRun = inputData.getBoolean(KEY_MANUAL_RUN, false)
         val dao = AndPilotDatabase.getInstance(applicationContext).dao()
         val preferences = AppPreferences(applicationContext)
         val schedule = dao.getScheduleById(scheduleId) ?: return Result.failure()
+        if (!isManualRun && !schedule.enabled) {
+            return Result.success()
+        }
         val startedAt = System.currentTimeMillis()
 
         val guardResult = ScheduleGuard.validateJson(
@@ -130,6 +136,7 @@ class ScheduleWorker(
             onFailure = { err -> err.message ?: lastDetail },
         )
         val finishedAt = System.currentTimeMillis()
+        val nextRunAt = computeNextRunAtEpochMs(schedule, finishedAt)
 
         dao.insertLog(
             ExecutionLogEntity(
@@ -149,13 +156,39 @@ class ScheduleWorker(
             id = schedule.id,
             lastRunAtEpochMs = finishedAt,
             lastRunStatus = status,
-            nextRunAtEpochMs = schedule.nextRunAtEpochMs,
+            nextRunAtEpochMs = nextRunAt,
         )
 
         return if (runResult.isSuccess) Result.success() else Result.failure()
     }
 
+    private fun computeNextRunAtEpochMs(schedule: ScheduleEntity, nowEpochMs: Long): Long? {
+        if (!schedule.enabled) return null
+        return when (schedule.scheduleType) {
+            ScheduleManager.TYPE_ONE_TIME -> null
+            ScheduleManager.TYPE_DAILY -> {
+                val now = Calendar.getInstance().apply { timeInMillis = nowEpochMs }
+                val target = Calendar.getInstance().apply {
+                    timeInMillis = nowEpochMs
+                    set(Calendar.HOUR_OF_DAY, (schedule.hourOfDay ?: 9).coerceIn(0, 23))
+                    set(Calendar.MINUTE, (schedule.minuteOfHour ?: 0).coerceIn(0, 59))
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                if (target.timeInMillis <= now.timeInMillis) {
+                    target.add(Calendar.DAY_OF_YEAR, 1)
+                }
+                target.timeInMillis
+            }
+            else -> {
+                val minutes = schedule.intervalMinutes.coerceAtLeast(ScheduleManager.MIN_PERIODIC_INTERVAL_MINUTES)
+                nowEpochMs + minutes * 60_000L
+            }
+        }
+    }
+
     companion object {
         const val KEY_SCHEDULE_ID = "schedule_id"
+        const val KEY_MANUAL_RUN = "manual_run"
     }
 }

@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.yugahashimoto.andpilot.R
+import com.yugahashimoto.andpilot.domain.privacy.RiskGuard
 import com.yugahashimoto.andpilot.domain.workflow.AutomationWorkflow
 import com.yugahashimoto.andpilot.domain.workflow.RiskCategory
 import com.yugahashimoto.andpilot.domain.workflow.StepAction
@@ -69,20 +70,23 @@ fun WorkflowApprovalSheet(
     onApproveAndSchedule: (AutomationWorkflow) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var editableSteps by remember(workflow.id) { mutableStateOf(workflow.steps) }
-    var highRiskConfirmed by remember(workflow.id) { mutableStateOf(false) }
+    var editableSteps by remember(workflow) { mutableStateOf(workflow.steps) }
+    var highRiskConfirmed by remember(workflow) { mutableStateOf(false) }
 
-    val hasHighRisk = remember(editableSteps) {
-        editableSteps.any { it.enabled && it.risk in HIGH_RISK_CATEGORIES }
+    val workingWorkflow = remember(workflow, editableSteps) {
+        workflow.copy(steps = editableSteps)
     }
+    val workflowRisk = remember(workingWorkflow) {
+        RiskGuard.evaluateWorkflow(workingWorkflow)
+    }
+    val hasHighRisk = workflowRisk.requiresExplicitConfirmation
     val hasEnabledSteps = remember(editableSteps) {
         editableSteps.any { it.enabled }
     }
     val canApprove = hasEnabledSteps && (!hasHighRisk || highRiskConfirmed)
 
     fun buildApprovedWorkflow(): AutomationWorkflow {
-        val updated = workflow.copy(steps = editableSteps)
-        return WorkflowApprovalHash.approve(updated)
+        return WorkflowApprovalHash.approve(workingWorkflow)
     }
 
     ModalBottomSheet(
@@ -159,6 +163,12 @@ fun WorkflowApprovalSheet(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
+                        if (workflowRisk.reason.isNotBlank()) {
+                            Text(
+                                text = workflowRisk.reason,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
@@ -182,7 +192,7 @@ fun WorkflowApprovalSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
-                    onClick = { onDryRun(workflow.copy(steps = editableSteps)) },
+                    onClick = { onDryRun(workingWorkflow) },
                     enabled = hasEnabledSteps,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -222,11 +232,13 @@ private fun ApprovalStepCard(
     step: WorkflowStep,
     onToggleEnabled: (Boolean) -> Unit,
 ) {
-    val isHighRisk = step.risk in HIGH_RISK_CATEGORIES
+    val stepEvaluation = remember(step) { RiskGuard.evaluateStep(step) }
+    val effectiveRisk = stepEvaluation.category
+    val isHighRisk = stepEvaluation.requiresExplicitConfirmation || effectiveRisk in HIGH_RISK_CATEGORIES
     val containerColor = when {
         !step.enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
         isHighRisk -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-        step.risk == RiskCategory.CHANGE -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+        effectiveRisk == RiskCategory.CHANGE -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
 
@@ -260,13 +272,13 @@ private fun ApprovalStepCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (step.risk != RiskCategory.LOW) {
+                    if (effectiveRisk != RiskCategory.LOW) {
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = if (isHighRisk) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
                         ) {
                             Text(
-                                text = step.risk.name,
+                                text = effectiveRisk.name,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isHighRisk) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onTertiary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
