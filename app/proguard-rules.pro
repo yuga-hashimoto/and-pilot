@@ -1,0 +1,5 @@
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class com.yugahashimoto.andpilot.domain.workflow.** { *; }
+-keep class com.yugahashimoto.andpilot.runtime.** { *; }
+-dontwarn org.tukaani.xz.**
+-dontwarn org.apache.commons.compress.**

@@ -1,0 +1,1 @@
+Automate Android UI with local OpenCode, approved scripts, and scheduled runs.

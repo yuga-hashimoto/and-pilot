@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AndPilot</string>
+    <string name="accessibility_service_label">AndPilot 自動操作</string>
+    <string name="accessibility_service_description">ユーザーが明示的に承認した操作手順のみを端末内で実行します。画面内容の収集や外部サーバーへの送信は一切行いません。</string>
+
+    <!-- Navigation -->
+    <string name="nav_chat">チャット</string>
+    <string name="nav_schedule">スケジュール</string>
+    <string name="nav_settings">設定</string>
+
+    <!-- Privacy Consent Onboarding -->
+    <string name="onboarding_title">AndPilot へようこそ</string>
+    <string name="onboarding_subtitle">利用を開始する前に、データとAIモデルの取り扱いをご確認ください。</string>
+    <string name="onboarding_card_local_title">端末内での安全な自動操作</string>
+    <string name="onboarding_card_local_body">ユーザー補助（Accessibility）による自動操作は、あなたが内容を確認し承認したステップのみを端末内で実行します。画面内容が外部へ送信されることはありません。</string>
+    <string name="onboarding_card_free_model_title">無料モデルの学習利用に関する注意</string>
+    <string name="onboarding_card_free_model_body">デフォルトの無料モデル（opencode/big-pickle）などの Tier C 無料モデルは、入力内容がモデルの学習やログに利用される可能性があります。無料モデル利用時はパスワードや口座情報、個人情報を入力しないでください。</string>
+    <string name="onboarding_card_pii_title">組み込みの安全ガード</string>
+    <string name="onboarding_card_pii_body">無料モデルへの送信前に機密情報を自動検知してブロックし、銀行・認証・パスワード管理アプリへの自動操作はデフォルトで禁止されています。</string>
+    <string name="onboarding_checkbox_label">無料モデルが学習に利用される可能性を理解し、プライバシーポリシーおよび利用規約に同意します。</string>
+    <string name="onboarding_cta">同意してはじめる</string>
+
+    <!-- Prominent Accessibility Disclosure -->
+    <string name="accessibility_disclosure_title">ユーザー補助（Accessibility）機能の利用に関する開示</string>
+    <string name="accessibility_disclosure_body">AndPilot は、あなたが明示的に内容を確認し承認した自動操作ステップ（タップ、スクロール、テキスト入力など）を実行する目的のみに Android の AccessibilityService API を使用します。\n\n• 端末内処理のみ：画面内容やUI要素の情報はすべて端末内でのみ処理されます。\n• 収集・外部送信なし：画面の内容、パスワード、個人情報を収集・保存・外部送信することは一切ありません。\n• 機密アプリ保護：銀行・決済・認証・パスワード管理アプリでの自動操作はブロックされます。\n\nこの権限は Android の設定からいつでも無効にできます。</string>
+    <string name="accessibility_disclosure_agree">同意して設定を開く</string>
+    <string name="accessibility_disclosure_decline">今はしない</string>
+
+    <!-- Chat Screen -->
+    <string name="chat_input_placeholder">自動化したい操作を入力してください…</string>
+    <string name="chat_send">送信</string>
+    <string name="chat_attach_image">画像を添付</string>
+    <string name="chat_attach_file">ファイルを添付</string>
+    <string name="chat_voice_input">音声入力</string>
+    <string name="chat_voice_listening">音声を認識中…</string>
+    <string name="chat_free_model_warning">無料モデルは学習に利用される可能性があります。パスワードや個人情報を入力しないでください</string>
+    <string name="chat_change_model">モデル変更</string>
+    <string name="chat_mode_script">スクリプト</string>
+    <string name="chat_mode_autonomous">自律</string>
+    <string name="chat_empty_title">自動操作ワークフローを作成</string>
+    <string name="chat_empty_subtitle">やりたい操作を伝えると、AndPilot が手順案を作成します。実行前にすべてのステップを確認・承認できます。</string>
+    <string name="chat_workflow_steps_count">%1$d ステップ</string>
+    <string name="chat_workflow_review_run">内容を確認して実行</string>
+
+    <!-- PII Blocked Dialog -->
+    <string name="pii_dialog_title">機密情報を検知しました</string>
+    <string name="pii_dialog_body">無料モデル（学習利用の可能性あり）に送信すべきでない機密情報が含まれています：</string>
+    <string name="pii_dialog_mask_send">マスクして送信 ([REDACTED])</string>
+    <string name="pii_dialog_cancel">キャンセル</string>
+
+    <!-- Workflow Approval Sheet -->
+    <string name="approval_title">ワークフロー内容の確認</string>
+    <string name="approval_high_risk_warning">このワークフローには高リスクな操作（金銭・セキュリティ・削除・外部送信）が含まれています。各ステップを確認のうえ承認してください。</string>
+    <string name="approval_high_risk_checkbox">高リスクな操作内容を確認し、実行を承認します。</string>
+    <string name="approval_dry_run">ドライラン</string>
+    <string name="approval_approve_run">承認して実行</string>
+    <string name="approval_approve_schedule">承認してスケジュール登録</string>
+    <string name="approval_step_label">ステップ %1$d</string>
+
+    <!-- Schedule Screen -->
+    <string name="schedule_title">スケジュール</string>
+    <string name="schedule_empty">登録済みのスケジュールはありません。チャットでワークフローを作成し「承認してスケジュール登録」から追加できます。</string>
+    <string name="schedule_reapproval_needed">再承認が必要</string>
+    <string name="schedule_run_now">今すぐ実行</string>
+    <string name="schedule_delete">削除</string>
+    <string name="schedule_recent_logs">最近の実行履歴</string>
+    <string name="schedule_no_logs">実行履歴はまだありません。</string>
+
+    <!-- OpenCode Runtime Status Sheet -->
+    <string name="runtime_sheet_title">ローカル OpenCode サーバー</string>
+    <string name="runtime_endpoint">接続先: 127.0.0.1:4098</string>
+    <string name="runtime_basic_auth_badge">Basic Auth 有効</string>
+    <string name="runtime_share_disabled_badge">/share: disabled</string>
+    <string name="runtime_start_server">サーバーを起動</string>
+    <string name="runtime_stop_server">サーバーを停止</string>
+    <string name="runtime_model_list_title">モデル切替</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">設定</string>
+    <string name="settings_model_section">AIモデルとプライバシー</string>
+    <string name="settings_accessibility_section">ユーザー補助権限</string>
+    <string name="settings_accessibility_enabled">有効</string>
+    <string name="settings_accessibility_disabled">未有効 — タップして開示を確認し設定を開く</string>
+    <string name="settings_blocked_apps_section">機密アプリブロックリスト</string>
+    <string name="settings_openrouter_guide_title">OpenRouter プライバシー設定ガイド</string>
+    <string name="settings_openrouter_guide_body">OpenRouter を利用する場合は、OpenRouter の Privacy Settings でプロンプトのログ記録・学習利用を無効にすることで、ゼロデータ保持プロバイダのみにルーティングできます。</string>
+    <string name="settings_legal_section">規約・ポリシー</string>
+    <string name="settings_privacy_policy">プライバシーポリシー</string>
+    <string name="settings_terms_of_use">利用規約</string>
+</resources>

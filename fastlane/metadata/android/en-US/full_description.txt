@@ -1,0 +1,22 @@
+AndPilot turns natural-language chat and schedules into deterministic, user-approved Android UI automation powered by an on-device OpenCode runtime.
+
+Describe the workflow you want by text, voice, images, or files. AndPilot runs OpenCode locally on your device, drafts a human-readable step-by-step automation script, and lets you inspect and approve every step before anything touches your screen.
+
+KEY FEATURES
+- Local On-Device OpenCode Runtime: Runs OpenCode locally in an isolated PRoot + Alpine environment bound to 127.0.0.1:4098 with Basic Auth and sharing disabled.
+- Multimodal Chat Input: Draft and refine workflows using text, voice dictation, screenshots/images, and attached files.
+- Approval-First Deterministic Scripts: Every workflow is hashed and locked after your explicit approval. The Google Play edition executes only deterministic, user-approved scripts—no unapproved autonomous actions.
+- Scheduled Execution: Run your approved workflows automatically on recurring schedules or exact alarms.
+- Multi-Layer Safety Guards: Built-in PII scanner warns before sensitive data is sent to an LLM, sensitive-app protection blocks financial/banking apps and password fields, and a floating Emergency Stop overlay lets you halt automation instantly.
+- Free Model Privacy Warnings: Clear warnings when using free or provider-logged models (such as :free or big-pickle endpoints) that may retain prompts for training.
+
+ACCESSIBILITYSERVICE API DISCLOSURE
+AndPilot uses the Android AccessibilityService API solely to perform user-initiated and user-approved UI automation actions (such as tapping buttons, scrolling, typing text, and navigating screens) defined in your approved deterministic scripts.
+- Screen hierarchy elements read through the AccessibilityService API are processed strictly on-device to locate target UI controls and verify script steps.
+- In this Google Play edition, AccessibilityService screen data is never collected, stored remotely, sold, or transmitted to external servers or third-party AI models.
+- Password fields and protected financial/banking applications are blocked by default.
+- You can stop any running workflow immediately using the Emergency Stop overlay or revoke AccessibilityService permission at any time in Android Settings.
+- AndPilot is an automation utility and is not declared as a disability-focused accessibility tool (isAccessibilityTool is false).
+
+PRIVACY & OPEN SOURCE
+AndPilot is open source under the MIT License. Your chats, scripts, and schedules remain on your device. If you connect an external AI provider or free model through OpenCode, only the prompts and attachments you explicitly send in chat are transmitted to that provider under their terms.

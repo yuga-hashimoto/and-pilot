@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AndPilot</string>
+    <string name="accessibility_service_label">AndPilot Automation</string>
+    <string name="accessibility_service_description">Executes only user-approved automation steps locally on your device. Screen content is never collected or transmitted to external servers.</string>
+
+    <!-- Navigation -->
+    <string name="nav_chat">Chat</string>
+    <string name="nav_schedule">Schedules</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Privacy Consent Onboarding -->
+    <string name="onboarding_title">Welcome to AndPilot</string>
+    <string name="onboarding_subtitle">Review how your data and AI models are handled before getting started.</string>
+    <string name="onboarding_card_local_title">On-Device Automation</string>
+    <string name="onboarding_card_local_body">Accessibility automation runs strictly on your device using steps you explicitly review and approve. Screen contents are not uploaded or shared.</string>
+    <string name="onboarding_card_free_model_title">Free Model Data Usage Notice</string>
+    <string name="onboarding_card_free_model_body">The default free model (opencode/big-pickle) and other Tier C free models may log prompts or use them to train models. Never enter passwords, banking details, or sensitive personal information when using a free model.</string>
+    <string name="onboarding_card_pii_title">Built-in Safety Guards</string>
+    <string name="onboarding_card_pii_body">AndPilot scans prompts for sensitive data before sending to free models and blocks automation on banking and authentication apps by default.</string>
+    <string name="onboarding_checkbox_label">I understand that free models may use inputs for training and I agree to the Privacy Policy and Terms of Use.</string>
+    <string name="onboarding_cta">Agree &amp; Get Started</string>
+
+    <!-- Prominent Accessibility Disclosure -->
+    <string name="accessibility_disclosure_title">Accessibility Service Disclosure</string>
+    <string name="accessibility_disclosure_body">AndPilot uses the Android AccessibilityService API solely to perform the automation steps you explicitly review and approve (such as tapping buttons, scrolling, or typing text in apps you choose).\n\n• On-device processing only: Screen content and UI hierarchy data are processed strictly locally on your device.\n• No collection or transmission: AndPilot does not collect, store, or transmit your screen contents, passwords, or personal data to external servers.\n• Sensitive app protection: Banking, password manager, and authenticator apps are blocked from automation.\n\nYou can disable this permission at any time in Android Settings.</string>
+    <string name="accessibility_disclosure_agree">Agree &amp; Open Settings</string>
+    <string name="accessibility_disclosure_decline">Not Now</string>
+
+    <!-- Chat Screen -->
+    <string name="chat_input_placeholder">Describe what you want to automate…</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_attach_image">Attach image</string>
+    <string name="chat_attach_file">Attach file</string>
+    <string name="chat_voice_input">Voice input</string>
+    <string name="chat_voice_listening">Listening…</string>
+    <string name="chat_free_model_warning">Free models may be used for training. Do not enter passwords or personal information.</string>
+    <string name="chat_change_model">Change Model</string>
+    <string name="chat_mode_script">Script</string>
+    <string name="chat_mode_autonomous">Autonomous</string>
+    <string name="chat_empty_title">Ready to build an automation</string>
+    <string name="chat_empty_subtitle">Ask AndPilot to draft a step-by-step workflow. You will review and approve every action before it runs.</string>
+    <string name="chat_workflow_steps_count">%1$d steps</string>
+    <string name="chat_workflow_review_run">Review &amp; Run</string>
+
+    <!-- PII Blocked Dialog -->
+    <string name="pii_dialog_title">Sensitive Information Detected</string>
+    <string name="pii_dialog_body">Your message appears to contain sensitive data that should not be sent to a free/training model:</string>
+    <string name="pii_dialog_mask_send">Mask &amp; Send ([REDACTED])</string>
+    <string name="pii_dialog_cancel">Cancel</string>
+
+    <!-- Workflow Approval Sheet -->
+    <string name="approval_title">Review Workflow</string>
+    <string name="approval_high_risk_warning">This workflow contains high-risk actions (financial, security, deletion, or external messaging). Confirm you have verified every step.</string>
+    <string name="approval_high_risk_checkbox">I have reviewed the high-risk steps and approve their execution.</string>
+    <string name="approval_dry_run">Dry Run</string>
+    <string name="approval_approve_run">Approve &amp; Run</string>
+    <string name="approval_approve_schedule">Approve &amp; Schedule</string>
+    <string name="approval_step_label">Step %1$d</string>
+
+    <!-- Schedule Screen -->
+    <string name="schedule_title">Schedules</string>
+    <string name="schedule_empty">No scheduled workflows yet. Create a workflow in Chat and tap \"Approve &amp; Schedule\".</string>
+    <string name="schedule_reapproval_needed">Re-approval required</string>
+    <string name="schedule_run_now">Run Now</string>
+    <string name="schedule_delete">Delete</string>
+    <string name="schedule_recent_logs">Recent Execution Logs</string>
+    <string name="schedule_no_logs">No execution logs yet.</string>
+
+    <!-- OpenCode Runtime Status Sheet -->
+    <string name="runtime_sheet_title">Local OpenCode Server</string>
+    <string name="runtime_endpoint">Endpoint: 127.0.0.1:4098</string>
+    <string name="runtime_basic_auth_badge">Basic Auth Enabled</string>
+    <string name="runtime_share_disabled_badge">/share: disabled</string>
+    <string name="runtime_start_server">Start Server</string>
+    <string name="runtime_stop_server">Stop Server</string>
+    <string name="runtime_model_list_title">Select Model</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_model_section">AI Model &amp; Privacy</string>
+    <string name="settings_accessibility_section">Accessibility Permission</string>
+    <string name="settings_accessibility_enabled">Enabled</string>
+    <string name="settings_accessibility_disabled">Disabled — Tap to review disclosure &amp; enable</string>
+    <string name="settings_blocked_apps_section">Blocked Sensitive Apps</string>
+    <string name="settings_openrouter_guide_title">OpenRouter Privacy Guide</string>
+    <string name="settings_openrouter_guide_body">When using OpenRouter, disable prompt logging and training in your OpenRouter Privacy Settings to restrict routing to zero-data-retention providers.</string>
+    <string name="settings_legal_section">Legal &amp; Policies</string>
+    <string name="settings_privacy_policy">Privacy Policy</string>
+    <string name="settings_terms_of_use">Terms of Use</string>
+</resources>

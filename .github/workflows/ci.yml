@@ -1,0 +1,117 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast verification job: skips downloading PRoot/Alpine runtime assets
+  # so unit tests and APK compilation finish quickly on every push and PR.
+  fast-check:
+    name: Fast Unit Tests & Debug APKs (Skip Runtime Download)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests and assemble Play & Direct debug APKs (fast)
+        run: |
+          ./gradlew \
+            -Pandpilot.skipRuntimeDownload=true \
+            testPlayDebugUnitTest \
+            testDirectDebugUnitTest \
+            assemblePlayDebug \
+            assembleDirectDebug \
+            --stacktrace
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fast-check-test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+  # Full runtime-packaged verification: prepares OpenCode PRoot/Alpine runtime assets
+  # and native libs before running tests and assembling both flavors.
+  # Runs automatically on main/master pushes, manual workflow_dispatch, or PRs labeled 'full-runtime-ci'.
+  runtime-packaged-build:
+    name: Full Runtime-Packaged Build & Tests
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.labels.*.name, 'full-runtime-ci')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Cache generated runtime assets
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/generated/runtime-assets
+            build/generated/runtime-jni
+          key: ${{ runner.os }}-andpilot-runtime-${{ hashFiles('runtime_tools/termux_assets.lock.json', 'runtime_tools/termux_assets.py', 'scripts/prepare_android_runtime_assets.py', 'scripts/prepare_android_runtime_native_libs.py') }}
+
+      - name: Prepare runtime, run unit tests, and assemble Play & Direct debug APKs
+        run: |
+          ./gradlew \
+            testPlayDebugUnitTest \
+            testDirectDebugUnitTest \
+            assemblePlayDebug \
+            assembleDirectDebug \
+            --stacktrace
+
+      - name: Upload Play & Direct debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apks-with-runtime
+          path: |
+            app/build/outputs/apk/play/debug/*.apk
+            app/build/outputs/apk/direct/debug/*.apk
+          if-no-files-found: warn
