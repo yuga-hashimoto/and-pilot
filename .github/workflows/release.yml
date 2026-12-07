@@ -38,17 +38,18 @@ jobs:
       - name: Run unit tests for both flavors
         run: ./gradlew testPlayDebugUnitTest testDirectDebugUnitTest --no-daemon
 
-      - name: Build Play Store AAB and Direct APK (with bundled PRoot runtime)
+      - name: Build Play Store AAB/APK and Direct APK (with bundled PRoot runtime)
         env:
           AND_PILOT_STORE_PASSWORD: ${{ secrets.AND_PILOT_STORE_PASSWORD }}
           AND_PILOT_KEY_ALIAS: ${{ secrets.AND_PILOT_KEY_ALIAS }}
           AND_PILOT_KEY_PASSWORD: ${{ secrets.AND_PILOT_KEY_PASSWORD }}
-        run: ./gradlew bundlePlayRelease assembleDirectRelease --no-daemon
+        run: ./gradlew bundlePlayRelease assemblePlayRelease assembleDirectRelease --no-daemon
 
       - name: Generate SHA-256 checksums
         run: |
           mkdir -p release-artifacts
           cp app/build/outputs/bundle/playRelease/*.aab release-artifacts/
+          cp app/build/outputs/apk/play/release/*.apk release-artifacts/
           cp app/build/outputs/apk/direct/release/*.apk release-artifacts/
           cd release-artifacts
           sha256sum * > SHA256SUMS.txt
